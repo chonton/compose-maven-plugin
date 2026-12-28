@@ -180,7 +180,7 @@ directory.
       <plugin>
         <groupId>org.honton.chas</groupId>
         <artifactId>compose-maven-plugin</artifactId>
-        <version>0.0.37</version>
+        <version>0.0.38</version>
       </plugin>
     </plugins>
   </pluginManagement>
