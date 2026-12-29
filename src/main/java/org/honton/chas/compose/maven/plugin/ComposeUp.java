@@ -17,10 +17,13 @@ import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
+import java.util.Set;
 import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -142,10 +145,9 @@ public class ComposeUp extends ComposeLogsGoal {
       ExecHelper execHelper = new ExecHelper();
       execHelper.createProcess(getLog(), startBuilder, null);
 
-      // compose creates a service only after its depends_on are healthy; probe once all exist
-      execHelper.waitForExit(deadLine);
-
       checkHealth(deadLine);
+
+      execHelper.waitForExit(deadLine);
     } catch (MojoExecutionException e) {
       // if compose up failed, save logs
       saveServiceLogs();
@@ -273,11 +275,30 @@ public class ComposeUp extends ComposeLogsGoal {
     Map<String, HealthCheck> healthChecks = new HashMap<>();
     for (Map.Entry<?, ?> entries : services.entrySet()) {
       if (entries.getKey() instanceof String serviceName
-          && entries.getValue() instanceof Map<?, ?> service
-          && service.get("healthcheck") instanceof Map hcm) {
-        HealthCheck healthCheck = HealthCheck.fromMap(serviceName, hcm);
-        if (!healthCheck.getTest().isEmpty()) {
-          healthChecks.put(serviceName, healthCheck);
+          && entries.getValue() instanceof Map<?, ?> service) {
+
+        final Set<String> dependsOn;
+        if (service.get("depends_on") instanceof List dependsOnList) {
+          dependsOn = new HashSet<>(dependsOnList);
+        } else if (service.get("depends_on") instanceof Map dependsOnMap) {
+          dependsOn = dependsOnMap.keySet();
+        } else {
+          dependsOn = Set.of();
+        }
+
+        HealthCheck healthCheck = healthChecks.computeIfAbsent(serviceName, HealthCheck::new);
+        healthCheck.getDependsOn().addAll(dependsOn);
+
+        if (service.get("healthcheck") instanceof Map hcm) {
+          healthCheck.fromMap(hcm);
+        } else {
+          healthCheck.setTest(List.of());
+        }
+        for (String dependency : dependsOn) {
+          healthChecks
+              .computeIfAbsent(dependency, HealthCheck::new)
+              .getDependents()
+              .add(healthCheck);
         }
       }
     }
@@ -311,7 +332,11 @@ public class ComposeUp extends ComposeLogsGoal {
 
     // prime health checks
     checks.forEach(
-        (name, hc) -> completionQueue.add(hc.submit(executor, this::executeHealthCheck)));
+        (name, hc) -> {
+          if (hc.getDependsOn().isEmpty()) {
+            submitHealthCheck(executor, hc, completionQueue);
+          }
+        });
 
     while (!checks.isEmpty()) {
       long waitTime = deadLine - System.currentTimeMillis();
@@ -326,11 +351,22 @@ public class ComposeUp extends ComposeLogsGoal {
         getLog().debug(System.currentTimeMillis() + ": " + healthCheck);
 
         if (healthCheck.getHealthy() == null) {
-          completionQueue.add(healthCheck.submit(executor, this::executeHealthCheck));
+          submitHealthCheck(executor, healthCheck, completionQueue);
         } else {
-          checks.remove(healthCheck.getServiceName());
+          String completedService = healthCheck.getServiceName();
+          healthCheck
+              .getDependents()
+              .forEach(
+                  dependentHealthCheck -> {
+                    Set<String> dependsOn = dependentHealthCheck.getDependsOn();
+                    dependsOn.remove(completedService);
+                    if (dependsOn.isEmpty()) {
+                      submitHealthCheck(executor, dependentHealthCheck, completionQueue);
+                    }
+                  });
+          checks.remove(completedService);
           if (healthCheck.getHealthy() == Boolean.FALSE) {
-            failedHealthChecks.add(healthCheck.getServiceName());
+            failedHealthChecks.add(completedService);
           }
         }
       }
@@ -338,6 +374,19 @@ public class ComposeUp extends ComposeLogsGoal {
 
     if (!failedHealthChecks.isEmpty()) {
       throw new MojoExecutionException("Health checks failed for services " + failedHealthChecks);
+    }
+  }
+
+  private void submitHealthCheck(
+      ScheduledExecutorService executor,
+      HealthCheck hc,
+      BlockingQueue<Future<HealthCheck>> completionQueue) {
+    if (hc.getTest().isEmpty()) {
+      // with no health test, we'll call it "healthy"
+      hc.setHealthy(Boolean.TRUE);
+      completionQueue.add(CompletableFuture.completedFuture(hc));
+    } else {
+      completionQueue.add(hc.submit(executor, this::executeHealthCheck));
     }
   }
 

@@ -1,26 +1,37 @@
 package org.honton.chas.compose.maven.plugin;
 
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Future;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import lombok.Data;
+import lombok.RequiredArgsConstructor;
 import lombok.experimental.Accessors;
 import org.honton.chas.compose.maven.plugin.duration.DurationParser;
 
 @Data
 @Accessors(chain = true)
+@RequiredArgsConstructor
 public class HealthCheck {
 
   private static final long DEFAULT_DURATION = TimeUnit.SECONDS.toMillis(30);
   private static final long DEFAULT_INTERVAL = TimeUnit.SECONDS.toMillis(5);
   private static final int DEFAULT_RETRIES = 3;
 
-  private String serviceName;
+  private final String serviceName;
+
+  /** the set of services that depend upon this service */
+  private final List<HealthCheck> dependents = new ArrayList<>();
+
+  /** the set of services that this service depends on */
+  private final Set<String> dependsOn = new HashSet<>();
 
   /** The command Compose runs to check container health */
   private List<String> test;
@@ -55,23 +66,10 @@ public class HealthCheck {
   private int retries;
 
   private Boolean healthy;
-
   // time of the first health check
   private long startCheck;
-
   // duration after startCheck for next health check
   private long nextCheck;
-
-  public static HealthCheck fromMap(String serviceName, Map<String, Object> map) {
-    return new HealthCheck()
-        .setServiceName(serviceName)
-        .setTest(parseTest(map.get("test")))
-        .setInterval(duration(map, "interval", DEFAULT_DURATION))
-        .setTimeout(duration(map, "timeout", DEFAULT_DURATION))
-        .setStartPeriod(duration(map, "start_period", 0L))
-        .setStartInterval(duration(map, "start_interval", DEFAULT_INTERVAL))
-        .setRetries(integer(map, "retries", DEFAULT_RETRIES));
-  }
 
   private static List<String> parseTest(Object value) {
     if (value instanceof List list) {
@@ -105,6 +103,15 @@ public class HealthCheck {
       return DurationParser.parse(value).toMillis();
     }
     return defaultValue;
+  }
+
+  public void fromMap(Map<String, Object> map) {
+    test = parseTest(map.get("test"));
+    interval = duration(map, "interval", DEFAULT_DURATION);
+    timeout = duration(map, "timeout", DEFAULT_DURATION);
+    startPeriod = duration(map, "start_period", 0L);
+    startInterval = duration(map, "start_interval", DEFAULT_INTERVAL);
+    retries = integer(map, "retries", DEFAULT_RETRIES);
   }
 
   /** https://docs.docker.com/reference/dockerfile/#healthcheck */
@@ -174,6 +181,7 @@ public class HealthCheck {
 
   @FunctionalInterface
   public interface CmdLineRunner {
+
     Process run(HealthCheck healthCheck) throws IOException;
   }
 }
