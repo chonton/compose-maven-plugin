@@ -142,10 +142,13 @@ public class ComposeUp extends ComposeLogsGoal {
       ExecHelper execHelper = new ExecHelper();
       execHelper.createProcess(getLog(), startBuilder, null);
 
-      // compose creates a service only after its depends_on are healthy; probe once all exist
-      execHelper.waitForExit(deadLine);
-
-      checkHealth(deadLine);
+      // compose creates a service only after its depends_on are healthy; probe once all exist,
+      // and also when up fails, so the health logs show which service failed and why
+      try {
+        execHelper.waitForExit(deadLine);
+      } finally {
+        checkHealth(deadLine);
+      }
     } catch (MojoExecutionException e) {
       // if compose up failed, save logs
       saveServiceLogs();
