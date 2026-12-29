@@ -126,23 +126,18 @@ GID, the numeric group id of the current user.
 
 |          Parameter | Default               | Property                   | Description                                                          |
 |-------------------:|:----------------------|:---------------------------|:---------------------------------------------------------------------|
-|  allServiceHealthy | false                 | compose.allServiceHealthy  | Check all service_started conditions                                 |
 |                cli | `docker-compose`      | compose.cli                | Name of compose cli                                                  |
 |                env |                       |                            | Map of compose environment variables                                 |
 |               logs | target/container-logs | compose.logs               | Directory for failed container logs                                  |
 |               skip | false                 | compose.skip               | Skip execution                                                       |
-|         skipHealth | false                 | compose.skipHealth         | Skip checking health during startup                                  |
 |        pullTimeout | 180                   | compose.pullTimeout        | Number of seconds to wait for pull                                   |
 |     portProperties | -                     |                            | Map of expressions to interpolation and export to portPropertiesFile |
 | portPropertiesFile | -                     | compose.portPropertiesFile | Properties file to hold port definitions                             |
 |  projectProperties | -                     |                            | Map of expressions to interpolate and export to project properties   |
 |            timeout | 90                    | compose.timeout            | Number of seconds to wait for completion                             |
 
-Once `docker-compose` command has returned, the plugin will check the health of each service, unless `skipHealth` is
-true. If any defined condition is not healthy, the plugin will fail the build. Health probes will be collected in the
-**target/compose-health** directory.
-
-Once health conditions are satisfied, the plugin will set port properties for each allocated port. After port properties
+During startup, docker events are saved in ``${compose.logs}/events.jsonp`.
+Once startup is successful, the plugin will set port properties for each allocated port. After port properties
 are set, portProperties and projectProperties maps are evaluated. For each map entry, the value is interpolated and
 added to respectively to the portPropertiesFile or maven project properties.
 
@@ -180,7 +175,7 @@ directory.
       <plugin>
         <groupId>org.honton.chas</groupId>
         <artifactId>compose-maven-plugin</artifactId>
-        <version>0.0.37</version>
+        <version>0.0.38</version>
       </plugin>
     </plugins>
   </pluginManagement>

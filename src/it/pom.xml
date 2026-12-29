@@ -11,6 +11,7 @@
     <module>assemble</module>
     <module>link</module>
     <module>up-down</module>
+    <module>depends-on</module>
   </modules>
 
   <properties>
@@ -91,7 +92,7 @@
         <plugin>
           <groupId>org.honton.chas</groupId>
           <artifactId>compose-maven-plugin</artifactId>
-          <version>0.0.37</version>
+          <version>0.0.38</version>
         </plugin>
 
       </plugins>

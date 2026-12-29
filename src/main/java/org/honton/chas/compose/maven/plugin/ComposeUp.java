@@ -8,24 +8,14 @@ import java.io.UncheckedIOException;
 import java.io.Writer;
 import java.lang.ProcessBuilder.Redirect;
 import java.net.ServerSocket;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
-import java.time.OffsetTime;
-import java.time.ZoneOffset;
-import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
-import java.util.concurrent.BlockingQueue;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
-import java.util.concurrent.LinkedBlockingQueue;
-import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import javax.inject.Inject;
 import org.apache.maven.execution.MavenSession;
@@ -44,17 +34,6 @@ public class ComposeUp extends ComposeLogsGoal {
 
   private final Interpolator interpolator;
   private final MavenProject mavenProject;
-
-  /** If true, health checks are skipped. */
-  @Parameter(property = "compose.skipHealth", defaultValue = "false")
-  boolean skipHealth;
-
-  /** Directory for container health probe logs */
-  @Parameter(
-      property = "compose.healthLogs",
-      defaultValue = "${project.build.directory}/compose-health",
-      required = true)
-  String healthLogs;
 
   /** Environment variables to apply */
   @Parameter Map<String, String> env = new HashMap<>();
@@ -87,7 +66,6 @@ public class ComposeUp extends ComposeLogsGoal {
 
   Path portPropertiesPath;
   Properties workingSet;
-  private Path healthLogPath;
 
   @Inject
   public ComposeUp(MavenSession mavenSession, MavenProject mavenProject, Settings settings) {
@@ -120,36 +98,10 @@ public class ComposeUp extends ComposeLogsGoal {
     boolean hasEnv = createEnvFile();
 
     // pull images
-    final CommandBuilder pullBuilder =
-        createBuilder("up").addOption("--quiet-pull").addOption("--no-start");
-    if (hasEnv) {
-      pullBuilder.addGlobalOption("--env-file", DOT_ENV);
-    }
-    executeComposeCommand(pullBuilder, pullTimeout);
-
-    // start containers
-    final CommandBuilder startBuilder =
-        createBuilder("up")
-            .addOption("--detach")
-            .addOption("--renew-anon-volumes")
-            .addOption("--remove-orphans");
-    if (hasEnv) {
-      startBuilder.addGlobalOption("--env-file", DOT_ENV);
-    }
+    pullImages(hasEnv);
 
     long deadLine = System.currentTimeMillis() + TimeUnit.SECONDS.toMillis(timeout);
-    try {
-      ExecHelper execHelper = new ExecHelper();
-      execHelper.createProcess(getLog(), startBuilder, null);
-
-      checkHealth(deadLine);
-
-      execHelper.waitForExit(deadLine);
-    } catch (MojoExecutionException e) {
-      // if compose up failed, save logs
-      saveServiceLogs();
-      throw e;
-    }
+    startContainers(hasEnv, deadLine);
 
     // if success, assign maven variables
     assignMavenVariables(deadLine, new ArrayList<>(portInfos));
@@ -162,6 +114,58 @@ public class ComposeUp extends ComposeLogsGoal {
     }
     try (BufferedWriter writer = Files.newBufferedWriter(portPropertiesPath)) {
       workingSet.store(writer, "updated by compose-maven-plugin");
+    }
+  }
+
+  private void pullImages(boolean hasEnv) throws MojoExecutionException {
+    final CommandBuilder pullBuilder =
+        createBuilder("up").addOption("--quiet-pull").addOption("--no-start");
+    if (hasEnv) {
+      pullBuilder.addGlobalOption("--env-file", DOT_ENV);
+    }
+    executeComposeCommand(pullBuilder, pullTimeout);
+  }
+
+  private void startContainers(boolean hasEnv, long deadLine)
+      throws IOException, MojoExecutionException {
+    Path logPath = createLogDir().resolve("events.jsonp");
+
+    CommandBuilder builder = createBuilder("events").addOption("--json");
+    List<String> command = builder.getCommand();
+    ProcessBuilder processBuilder = new ProcessBuilder(command);
+    Path cwd = builder.getCwd();
+    processBuilder.directory(cwd.toFile());
+    processBuilder.redirectError(Redirect.INHERIT);
+    processBuilder.redirectOutput(logPath.toFile());
+
+    Process process = processBuilder.start();
+    try {
+      process.getOutputStream().close();
+      composeUp(hasEnv, deadLine);
+    } finally {
+      process.destroy();
+    }
+  }
+
+  private void composeUp(boolean hasEnv, long deadLine) throws IOException, MojoExecutionException {
+    // start containers
+    final CommandBuilder builder =
+        createBuilder("up")
+            .addOption("--detach")
+            .addOption("--renew-anon-volumes")
+            .addOption("--remove-orphans");
+    if (hasEnv) {
+      builder.addGlobalOption("--env-file", DOT_ENV);
+    }
+
+    try {
+      ExecHelper execHelper = new ExecHelper();
+      execHelper.createProcess(getLog(), builder, null);
+      execHelper.waitForExit(deadLine);
+    } catch (MojoExecutionException e) {
+      // if compose up failed, save logs
+      saveServiceLogs();
+      throw e;
     }
   }
 
@@ -253,132 +257,6 @@ public class ComposeUp extends ComposeLogsGoal {
         getLog().warn("Unable to create directory " + path, e);
       }
     }
-  }
-
-  private void checkHealth(long deadLine) throws IOException, MojoExecutionException {
-    if (skipHealth) {
-      return;
-    }
-    Map<String, Object> model = readFile(composeFile);
-    if (model.get("services") instanceof Map<?, ?> services) {
-      Map<String, HealthCheck> healthChecks = readServices(services);
-      if (!healthChecks.isEmpty()) {
-        runChecks(deadLine, healthChecks);
-      }
-    }
-  }
-
-  private Map<String, HealthCheck> readServices(Map<?, ?> services) {
-    Map<String, HealthCheck> healthChecks = new HashMap<>();
-    for (Map.Entry<?, ?> entries : services.entrySet()) {
-      if (entries.getKey() instanceof String serviceName
-          && entries.getValue() instanceof Map<?, ?> service
-          && service.get("healthcheck") instanceof Map hcm) {
-        HealthCheck healthCheck = HealthCheck.fromMap(serviceName, hcm);
-        if (!healthCheck.getTest().isEmpty()) {
-          healthChecks.put(serviceName, healthCheck);
-        }
-      }
-    }
-    return healthChecks;
-  }
-
-  private void runChecks(long deadLine, Map<String, HealthCheck> checks)
-      throws IOException, MojoExecutionException {
-
-    healthLogPath = relativeToCurrentDirectory(healthLogs);
-    Files.createDirectories(healthLogPath);
-
-    ScheduledExecutorService executor = Executors.newScheduledThreadPool(1);
-    try {
-      runChecksProtected(deadLine, checks, executor);
-    } catch (InterruptedException ie) {
-      Thread.currentThread().interrupt();
-    } catch (ExecutionException ee) {
-      throw new MojoExecutionException(ee.getCause());
-    } finally {
-      executor.shutdown();
-    }
-  }
-
-  private void runChecksProtected(
-      long deadLine, Map<String, HealthCheck> checks, ScheduledExecutorService executor)
-      throws InterruptedException, ExecutionException, MojoExecutionException {
-
-    BlockingQueue<Future<HealthCheck>> completionQueue = new LinkedBlockingQueue<>();
-    List<String> failedHealthChecks = new ArrayList<>();
-
-    // prime health checks
-    checks.forEach(
-        (name, hc) -> completionQueue.add(hc.submit(executor, this::executeHealthCheck)));
-
-    while (!checks.isEmpty()) {
-      long waitTime = deadLine - System.currentTimeMillis();
-      if (waitTime <= 0) {
-        failedHealthChecks.addAll(checks.keySet());
-        break;
-      }
-
-      Future<HealthCheck> future = completionQueue.poll(waitTime, TimeUnit.MILLISECONDS);
-      if (future != null) {
-        HealthCheck healthCheck = future.get();
-        getLog().debug(System.currentTimeMillis() + ": " + healthCheck);
-
-        if (healthCheck.getHealthy() == null) {
-          completionQueue.add(healthCheck.submit(executor, this::executeHealthCheck));
-        } else {
-          checks.remove(healthCheck.getServiceName());
-          if (healthCheck.getHealthy() == Boolean.FALSE) {
-            failedHealthChecks.add(healthCheck.getServiceName());
-          }
-        }
-      }
-    }
-
-    if (!failedHealthChecks.isEmpty()) {
-      throw new MojoExecutionException("Health checks failed for services " + failedHealthChecks);
-    }
-  }
-
-  private Process executeHealthCheck(HealthCheck healthCheck) throws IOException {
-    String serviceName = healthCheck.getServiceName();
-
-    Path trace = healthLogPath.resolve(serviceName + ".log");
-
-    // docker-compose exec [OPTIONS] SERVICE COMMAND [ARGS...]
-    List<String> command = new ArrayList<>();
-    command.add(cli);
-    command.add("exec");
-    command.add("-it");
-    command.add(serviceName);
-    command.addAll(healthCheck.getTest());
-
-    StringBuilder sb =
-        new StringBuilder()
-            .append(OffsetTime.now(ZoneOffset.UTC).format(DateTimeFormatter.ISO_LOCAL_TIME));
-    command.forEach(s -> sb.append(' ').append(s));
-    sb.append('\n');
-
-    Files.writeString(
-        trace,
-        sb,
-        StandardCharsets.UTF_8,
-        StandardOpenOption.CREATE,
-        StandardOpenOption.WRITE,
-        StandardOpenOption.APPEND);
-
-    return createProcess(command, trace);
-  }
-
-  private Process createProcess(List<String> command, Path output) throws IOException {
-    ProcessBuilder processBuilder = new ProcessBuilder(command);
-    processBuilder.directory(composeProject.toFile());
-
-    processBuilder.redirectErrorStream(true);
-    processBuilder.redirectOutput(Redirect.appendTo(output.toFile()));
-    Process process = processBuilder.start();
-    process.getOutputStream().close();
-    return process;
   }
 
   private void assignMavenVariables(long deadLine, List<PortInfo> portInfos)
