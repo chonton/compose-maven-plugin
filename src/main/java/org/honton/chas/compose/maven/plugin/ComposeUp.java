@@ -150,7 +150,7 @@ public class ComposeUp extends ComposeLogsGoal {
       if (stopWatchAfterUp) {
         process.destroy();
       } else {
-        Runtime.getRuntime().addShutdownHook(new Thread(process::destroy));
+        trackWatchProcess(process);
       }
     }
   }

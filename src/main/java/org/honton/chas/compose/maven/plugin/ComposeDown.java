@@ -31,6 +31,7 @@ public class ComposeDown extends ComposeLogsGoal {
     // compose down will remove containers and networks
     builder = createBuilder("down").addOption("--remove-orphans").addOption("--volumes");
     executeComposeCommand(builder, timeout);
+    stopWatchProcess();
   }
 
   private Set<String> readServices() throws IOException {

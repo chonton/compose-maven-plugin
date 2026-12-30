@@ -95,4 +95,57 @@ public abstract class ComposeLogsGoal extends ComposeProjectGoal {
     Files.createDirectories(logPath);
     return logPath;
   }
+
+  void stopWatchProcess() {
+    Map<String, StopEventHook> processes = getProcessMap();
+    synchronized (processes) {
+      StopEventHook hook = processes.remove(composeProject.toString());
+      if (hook != null) {
+        hook.stopAndRemove();
+      }
+    }
+  }
+
+  void trackWatchProcess(Process process) {
+    Map<String, StopEventHook> processes = getProcessMap();
+
+    synchronized (processes) {
+      processes.put(composeProject.toString(), new StopEventHook(process));
+    }
+  }
+
+  private Map<String, StopEventHook> getProcessMap() {
+    // hook must be saved in plugin context, since plugin and plugin classloader are released by
+    // maven and any static or instance fields are not accessible across goals
+    // each `groupId:artifactId` plugin gets own map
+    // each module has a separate context map for plugin
+    return getPluginContext();
+  }
+
+  private static class StopEventHook extends Thread {
+
+    private final Process process;
+
+    private StopEventHook(Process process) {
+      this.process = process;
+      // safety net for when compose down is not part of build
+      Runtime.getRuntime().addShutdownHook(this);
+    }
+
+    @Override
+    public void run() {
+      destroyProcess();
+    }
+
+    void stopAndRemove() {
+      destroyProcess();
+      Runtime.getRuntime().removeShutdownHook(this);
+    }
+
+    private void destroyProcess() {
+      if (process.isAlive()) {
+        process.destroy();
+      }
+    }
+  }
 }
