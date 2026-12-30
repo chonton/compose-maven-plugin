@@ -35,6 +35,10 @@ public class ComposeUp extends ComposeLogsGoal {
   private final Interpolator interpolator;
   private final MavenProject mavenProject;
 
+  /** If true, watch events until compose up exits; otherwise, watch until maven exits */
+  @Parameter(property = "compose.endWatchAfterUp", defaultValue = "false")
+  boolean stopWatchAfterUp;
+
   /** Environment variables to apply */
   @Parameter Map<String, String> env = new HashMap<>();
 
@@ -143,7 +147,11 @@ public class ComposeUp extends ComposeLogsGoal {
       process.getOutputStream().close();
       composeUp(hasEnv, deadLine);
     } finally {
-      process.destroy();
+      if (stopWatchAfterUp) {
+        process.destroy();
+      } else {
+        Runtime.getRuntime().addShutdownHook(new Thread(process::destroy));
+      }
     }
   }
 
@@ -153,7 +161,8 @@ public class ComposeUp extends ComposeLogsGoal {
         createBuilder("up")
             .addOption("--detach")
             .addOption("--renew-anon-volumes")
-            .addOption("--remove-orphans");
+            .addOption("--remove-orphans")
+            .addOption("--wait");
     if (hasEnv) {
       builder.addGlobalOption("--env-file", DOT_ENV);
     }
