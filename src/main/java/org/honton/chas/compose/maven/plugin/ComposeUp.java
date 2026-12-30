@@ -36,7 +36,7 @@ public class ComposeUp extends ComposeLogsGoal {
   private final MavenProject mavenProject;
 
   /** If true, watch events until compose up exits; otherwise, watch until maven exits */
-  @Parameter(property = "compose.endWatchAfterUp", defaultValue = "false")
+  @Parameter(property = "compose.stopWatchAfterUp", defaultValue = "false")
   boolean stopWatchAfterUp;
 
   /** Environment variables to apply */
