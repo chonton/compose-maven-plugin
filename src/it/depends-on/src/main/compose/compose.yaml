@@ -1,0 +1,22 @@
+services:
+  slow:
+    image: docker.io/library/alpine:3.19.1
+    init: true
+    command: /bin/ash -c "sleep 12 && touch /tmp/ready && sleep 60"
+    healthcheck:
+      test: ["CMD", "test", "-f", "/tmp/ready"]
+      interval: 1s
+      timeout: 1s
+      retries: 30
+  dependent:
+    image: docker.io/library/alpine:3.19.1
+    init: true
+    command: /bin/ash -c "sleep 60"
+    depends_on:
+      slow:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "true"]
+      interval: 1s
+      timeout: 1s
+      retries: 3
