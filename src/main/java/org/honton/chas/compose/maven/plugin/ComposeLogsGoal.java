@@ -7,7 +7,6 @@ import java.io.Writer;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
-import java.util.List;
 import java.util.Map;
 import org.apache.maven.plugins.annotations.Parameter;
 import org.honton.chas.compose.maven.plugin.ExecHelper.Sink;
@@ -15,8 +14,6 @@ import org.honton.chas.compose.maven.plugin.yaml.ComposeConstructor;
 import org.yaml.snakeyaml.Yaml;
 
 public abstract class ComposeLogsGoal extends ComposeProjectGoal {
-
-  protected List<PortInfo> portInfos;
 
   /** Directory for container logs */
   @Parameter(
@@ -32,20 +29,13 @@ public abstract class ComposeLogsGoal extends ComposeProjectGoal {
       return false;
     }
     yaml = ComposeConstructor.createParser();
-    Path portsFile = composeProject.resolve(PORTS_YAML);
-    portInfos = Files.isReadable(portsFile) ? readPorts(portsFile) : List.of();
     return true;
   }
 
-  <T> T readFile(Path path) throws IOException {
+  <T> T readYamlFile(Path path) throws IOException {
     try (BufferedReader reader = Files.newBufferedReader(path)) {
       return yaml.load(reader);
     }
-  }
-
-  private List<PortInfo> readPorts(Path portsPath) throws IOException {
-    List<Map<String, String>> ports = readFile(portsPath);
-    return ports.stream().map(PortInfo::fromMap).toList();
   }
 
   void saveServiceLogs() throws IOException {

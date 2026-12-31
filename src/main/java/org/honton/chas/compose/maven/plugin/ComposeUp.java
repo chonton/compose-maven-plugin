@@ -34,10 +34,7 @@ public class ComposeUp extends ComposeLogsGoal {
 
   private final Interpolator interpolator;
   private final MavenProject mavenProject;
-
-  /** If true, watch events until compose up exits; otherwise, watch until maven exits */
-  @Parameter(property = "compose.stopWatchAfterUp", defaultValue = "false")
-  boolean stopWatchAfterUp;
+  private final Properties workingSet;
 
   /** Environment variables to apply */
   @Parameter Map<String, String> env = new HashMap<>();
@@ -68,8 +65,8 @@ public class ComposeUp extends ComposeLogsGoal {
       required = true)
   String portPropertiesFile;
 
-  Path portPropertiesPath;
-  Properties workingSet;
+  private Path portPropertiesPath;
+  private List<PortInfo> portInfos;
 
   @Inject
   public ComposeUp(MavenSession mavenSession, MavenProject mavenProject, Settings settings) {
@@ -95,6 +92,9 @@ public class ComposeUp extends ComposeLogsGoal {
       return;
     }
 
+    Path portsFile = composeProject.resolve(PORTS_YAML);
+    portInfos = readPorts(portsFile);
+
     loadPortProperties();
 
     createHostSourceDirs();
@@ -119,6 +119,14 @@ public class ComposeUp extends ComposeLogsGoal {
     try (BufferedWriter writer = Files.newBufferedWriter(portPropertiesPath)) {
       workingSet.store(writer, "updated by compose-maven-plugin");
     }
+  }
+
+  private List<PortInfo> readPorts(Path portsFile) throws IOException {
+    if (!Files.isReadable(portsFile)) {
+      return List.of();
+    }
+    List<Map<String, String>> ports = readYamlFile(portsFile);
+    return ports.stream().map(PortInfo::fromMap).toList();
   }
 
   private void pullImages(boolean hasEnv) throws MojoExecutionException {
@@ -147,11 +155,7 @@ public class ComposeUp extends ComposeLogsGoal {
       process.getOutputStream().close();
       composeUp(hasEnv, deadLine);
     } finally {
-      if (stopWatchAfterUp) {
-        process.destroy();
-      } else {
-        trackWatchProcess(process);
-      }
+      trackWatchProcess(process);
     }
   }
 
@@ -249,7 +253,7 @@ public class ComposeUp extends ComposeLogsGoal {
   private void createHostSourceDirs() throws IOException {
     Path mountsFile = composeProject.resolve(MOUNTS_YAML);
     if (Files.isReadable(mountsFile)) {
-      List<String> mounts = readFile(mountsFile);
+      List<String> mounts = readYamlFile(mountsFile);
       mounts.forEach(this::createSourceDirectory);
     }
   }

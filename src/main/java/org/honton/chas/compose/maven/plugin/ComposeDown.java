@@ -18,25 +18,44 @@ public class ComposeDown extends ComposeLogsGoal {
       return;
     }
 
+    try {
+      stopServicesAndSaveLogs();
+    } finally {
+      stopWatchProcess();
+    }
+  }
+
+  private void stopServicesAndSaveLogs() throws IOException, MojoExecutionException {
+    try {
+      // stop services before saving logs in order to capture shutdown logs
+      stopServices();
+    } finally {
+      try {
+        // save logs before removing resources
+        saveServiceLogs();
+      } finally {
+        removeResources();
+      }
+    }
+  }
+
+  private void stopServices() throws IOException, MojoExecutionException {
     CommandBuilder builder = createBuilder("stop");
     // stop all services in linked compose file
     readServices().forEach(builder::addOption);
-    try {
-      executeComposeCommand(builder, timeout);
-    } finally {
-      // save logs before down
-      saveServiceLogs();
-    }
-
-    // compose down will remove containers and networks
-    builder = createBuilder("down").addOption("--remove-orphans").addOption("--volumes");
     executeComposeCommand(builder, timeout);
-    stopWatchProcess();
   }
 
   private Set<String> readServices() throws IOException {
-    Map<String, Object> composeDefinition = readFile(composeFile);
+    Map<String, Object> composeDefinition = readYamlFile(composeFile);
     Map<String, Object> map = (Map<String, Object>) composeDefinition.get("services");
     return map.keySet();
+  }
+
+  private void removeResources() throws MojoExecutionException {
+    // compose down will remove containers, logs, volumes, and networks
+    CommandBuilder builder =
+        createBuilder("down").addOption("--remove-orphans").addOption("--volumes");
+    executeComposeCommand(builder, timeout);
   }
 }

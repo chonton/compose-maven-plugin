@@ -131,10 +131,9 @@ GID, the numeric group id of the current user.
 |               logs | target/container-logs | compose.logs               | Directory for failed container logs                                  |
 |               skip | false                 | compose.skip               | Skip execution                                                       |
 |        pullTimeout | 180                   | compose.pullTimeout        | Number of seconds to wait for pull                                   |
-|     portProperties | -                     |                            | Map of expressions to interpolation and export to portPropertiesFile |
+|     portProperties | -                     |                            | Map of expressions to interpolate and export to portPropertiesFile |
 | portPropertiesFile | -                     | compose.portPropertiesFile | Properties file to hold port definitions                             |
 |  projectProperties | -                     |                            | Map of expressions to interpolate and export to project properties   |
-|   stopWatchAfterUp | false                 | compose.stopWatchAfterUp   | Stop watching events after services are healthy                      |
 |            timeout | 90                    | compose.timeout            | Number of seconds to wait for completion                             |
 
 During startup, docker events are saved in ``${compose.logs}/events.jsonp`.
