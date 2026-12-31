@@ -140,6 +140,17 @@ public class ComposeUp extends ComposeLogsGoal {
 
   private void startContainers(boolean hasEnv, long deadLine)
       throws IOException, MojoExecutionException {
+    Process process = startEventsWatcher();
+    try {
+      composeUp(hasEnv, deadLine);
+      trackWatchProcess(process);
+    } catch (IOException | MojoExecutionException e) {
+      process.destroy();
+      throw e;
+    }
+  }
+
+  private Process startEventsWatcher() throws IOException {
     Path logPath = createLogDir().resolve("events.jsonp");
 
     CommandBuilder builder = createBuilder("events").addOption("--json");
@@ -151,12 +162,8 @@ public class ComposeUp extends ComposeLogsGoal {
     processBuilder.redirectOutput(logPath.toFile());
 
     Process process = processBuilder.start();
-    try {
-      process.getOutputStream().close();
-      composeUp(hasEnv, deadLine);
-    } finally {
-      trackWatchProcess(process);
-    }
+    process.getOutputStream().close();
+    return process;
   }
 
   private void composeUp(boolean hasEnv, long deadLine) throws IOException, MojoExecutionException {
